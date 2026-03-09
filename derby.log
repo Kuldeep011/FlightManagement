@@ -1,0 +1,13 @@
+----------------------------------------------------------------
+Sat Apr 19 11:04:40 IST 2025:
+Booting Derby version The Apache Software Foundation - Apache Derby - 10.16.1.1 - (1901046): instance a816c00e-0196-4c8a-b237-0000008652b8 
+on database directory C:\Users\Kuldeep\Documents\EasyGO\EasygoApplication\amsDb with class loader jdk.internal.loader.ClassLoaders$AppClassLoader@70dea4e 
+Loaded from file:/C:/Users/Kuldeep/.m2/repository/org/apache/derby/derby/10.16.1.1/derby-10.16.1.1.jar
+java.vendor=Eclipse Adoptium
+java.runtime.version=21.0.6+7-LTS
+user.dir=C:\Users\Kuldeep\Documents\EasyGO\EasygoApplication
+os.name=Windows 10
+os.arch=amd64
+os.version=10.0
+derby.system.home=null
+Database Class Loader started - derby.database.classpath=''
