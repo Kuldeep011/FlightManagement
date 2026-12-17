@@ -65,6 +65,9 @@ public class User {
     @Column(name = "is_logined", nullable = false)
     private boolean isLogined = false;
 
+    @Column(name = "token_version", nullable = false)
+    private int tokenVersion = 0;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -129,6 +132,9 @@ public class User {
 
     public boolean isLogined() { return isLogined; }
     public void setLogined(boolean logined) { isLogined = logined; }
+
+    public int getTokenVersion() { return tokenVersion; }
+    public void setTokenVersion(int tokenVersion) { this.tokenVersion = tokenVersion; }
 
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

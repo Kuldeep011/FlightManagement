@@ -8,11 +8,14 @@ import {
   CalendarClock,
   Plus,
   Trash2,
+  Pencil,
   AlertCircle,
   CheckCircle2,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { apiRequest, ApiClientError } from "@/lib/api";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   CarrierResponse,
   FlightResponse,
@@ -22,6 +25,12 @@ import {
 } from "@/types/api";
 
 type AdminTab = "carriers" | "flights" | "schedules";
+
+interface DeleteTarget {
+  type: "carrier" | "flight" | "schedule";
+  id: number;
+  label: string;
+}
 
 export default function AdminPage() {
   const router = useRouter();
@@ -34,6 +43,18 @@ export default function AdminPage() {
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Confirmation modal state
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // Edit modals
+  const [editingCarrier, setEditingCarrier] = useState<CarrierResponse | null>(
+    null
+  );
+  const [editingFlight, setEditingFlight] = useState<FlightResponse | null>(
+    null
+  );
 
   // Carrier form
   const [carrierName, setCarrierName] = useState("");
@@ -103,11 +124,15 @@ export default function AdminPage() {
     e.preventDefault();
     setError(null);
     setNotice(null);
+    if (!carrierName.trim()) {
+      setError("Carrier name is required.");
+      return;
+    }
     try {
       await apiRequest<CarrierResponse>("/carriers", {
         method: "POST",
         body: JSON.stringify({
-          carrierName,
+          carrierName: carrierName.trim(),
           discountPercentageThirtyDaysAdvanceBooking: 5,
           discountPercentageSixtyDaysAdvanceBooking: 10,
           discountPercentageNinetyDaysAdvanceBooking: 15,
@@ -130,16 +155,25 @@ export default function AdminPage() {
     }
   };
 
-  const handleDeleteCarrier = async (id: number) => {
+  const handleUpdateCarrier = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCarrier) return;
     setError(null);
     setNotice(null);
     try {
-      await apiRequest<void>(`/carriers/${id}`, { method: "DELETE" });
-      setNotice("Carrier deleted");
+      await apiRequest<CarrierResponse>(
+        `/carriers/${editingCarrier.carrierId}`,
+        {
+          method: "PUT",
+          body: JSON.stringify(editingCarrier),
+        }
+      );
+      setEditingCarrier(null);
+      setNotice("Carrier updated successfully");
       loadAll();
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : "Failed to delete carrier"
+        err instanceof ApiClientError ? err.message : "Failed to update carrier"
       );
     }
   };
@@ -148,14 +182,22 @@ export default function AdminPage() {
     e.preventDefault();
     setError(null);
     setNotice(null);
+    if (flightOrigin.trim().toUpperCase() === flightDest.trim().toUpperCase()) {
+      setError("Origin and destination must be different.");
+      return;
+    }
+    if (ecoCap + bizCap + execCap <= 0) {
+      setError("Flight must have at least 1 seat capacity.");
+      return;
+    }
     try {
       await apiRequest<FlightResponse>("/flights", {
         method: "POST",
         body: JSON.stringify({
-          flightName,
+          flightName: flightName.trim(),
           carrierId: flightCarrierId,
-          origin: flightOrigin,
-          destination: flightDest,
+          origin: flightOrigin.trim(),
+          destination: flightDest.trim(),
           airFare,
           seatCapacityEconomyClass: ecoCap,
           seatCapacityBusinessClass: bizCap,
@@ -174,16 +216,38 @@ export default function AdminPage() {
     }
   };
 
-  const handleDeleteFlight = async (id: number) => {
+  const handleUpdateFlight = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingFlight) return;
     setError(null);
     setNotice(null);
+    if (
+      editingFlight.origin.trim().toUpperCase() ===
+      editingFlight.destination.trim().toUpperCase()
+    ) {
+      setError("Origin and destination must be different.");
+      return;
+    }
     try {
-      await apiRequest<void>(`/flights/${id}`, { method: "DELETE" });
-      setNotice("Flight deleted");
+      await apiRequest<FlightResponse>(`/flights/${editingFlight.flightId}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          flightName: editingFlight.flightName,
+          carrierId: editingFlight.carrierId,
+          origin: editingFlight.origin,
+          destination: editingFlight.destination,
+          airFare: editingFlight.airFare,
+          seatCapacityEconomyClass: editingFlight.seatCapacityEconomyClass,
+          seatCapacityBusinessClass: editingFlight.seatCapacityBusinessClass,
+          seatCapacityExecutiveClass: editingFlight.seatCapacityExecutiveClass,
+        }),
+      });
+      setEditingFlight(null);
+      setNotice("Flight updated successfully");
       loadAll();
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : "Failed to delete flight"
+        err instanceof ApiClientError ? err.message : "Failed to update flight"
       );
     }
   };
@@ -211,22 +275,40 @@ export default function AdminPage() {
     }
   };
 
-  const handleDeleteSchedule = async (id: number) => {
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     setError(null);
     setNotice(null);
     try {
-      const res = await apiRequest<ScheduleCancellationLossResponse>(
-        `/schedules/${id}`,
-        { method: "DELETE" }
-      );
-      setNotice(
-        `Schedule cancelled. Refund: ₹${res.totalRefund}, Compensation: ₹${res.compensation}, Total Loss: ₹${res.totalLoss}`
-      );
+      if (deleteTarget.type === "carrier") {
+        await apiRequest<void>(`/carriers/${deleteTarget.id}`, {
+          method: "DELETE",
+        });
+        setNotice(`Carrier "${deleteTarget.label}" deleted.`);
+      } else if (deleteTarget.type === "flight") {
+        await apiRequest<void>(`/flights/${deleteTarget.id}`, {
+          method: "DELETE",
+        });
+        setNotice(`Flight "${deleteTarget.label}" deleted.`);
+      } else {
+        const res = await apiRequest<ScheduleCancellationLossResponse>(
+          `/schedules/${deleteTarget.id}`,
+          { method: "DELETE" }
+        );
+        setNotice(
+          `Schedule cancelled. Refund: ₹${res.totalRefund}, Compensation: ₹${res.compensation}, Total Loss: ₹${res.totalLoss}`
+        );
+      }
+      setDeleteTarget(null);
       loadAll();
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : "Failed to delete schedule"
+        err instanceof ApiClientError ? err.message : "Delete operation failed"
       );
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -385,13 +467,28 @@ export default function AdminPage() {
                     {c.goldUserDiscount}% • Platinum {c.platinumUserDiscount}%
                   </div>
                 </div>
-                <button
-                  onClick={() => handleDeleteCarrier(c.carrierId)}
-                  className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                  title="Delete Carrier"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => setEditingCarrier(c)}
+                    className="rounded-lg p-2 text-slate-400 hover:bg-sky-50 hover:text-sky-600 cursor-pointer"
+                    title="Edit Carrier"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={() =>
+                      setDeleteTarget({
+                        type: "carrier",
+                        id: c.carrierId,
+                        label: c.carrierName,
+                      })
+                    }
+                    className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                    title="Delete Carrier"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -528,13 +625,28 @@ export default function AdminPage() {
                     {f.seatCapacityExecutiveClass}
                   </div>
                 </div>
-                <button
-                  onClick={() => handleDeleteFlight(f.flightId)}
-                  className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                  title="Delete Flight"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => setEditingFlight(f)}
+                    className="rounded-lg p-2 text-slate-400 hover:bg-sky-50 hover:text-sky-600 cursor-pointer"
+                    title="Edit Flight"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={() =>
+                      setDeleteTarget({
+                        type: "flight",
+                        id: f.flightId,
+                        label: `${f.flightName} (${f.origin} → ${f.destination})`,
+                      })
+                    }
+                    className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                    title="Delete Flight"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -635,7 +747,13 @@ export default function AdminPage() {
                   </div>
                 </div>
                 <button
-                  onClick={() => handleDeleteSchedule(s.flightScheduleId)}
+                  onClick={() =>
+                    setDeleteTarget({
+                      type: "schedule",
+                      id: s.flightScheduleId,
+                      label: `${s.flightName} on ${s.dateOfTravel}`,
+                    })
+                  }
                   className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                   title="Delete Schedule"
                 >
@@ -646,6 +764,223 @@ export default function AdminPage() {
           </div>
         </div>
       )}
+
+      {/* Edit Carrier Modal */}
+      {editingCarrier && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Carrier
+              </h3>
+              <button
+                onClick={() => setEditingCarrier(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateCarrier} className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">
+                  Carrier Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editingCarrier.carrierName}
+                  onChange={(e) =>
+                    setEditingCarrier({
+                      ...editingCarrier,
+                      carrierName: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-500">
+                    Silver %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={editingCarrier.silverUserDiscount}
+                    onChange={(e) =>
+                      setEditingCarrier({
+                        ...editingCarrier,
+                        silverUserDiscount: Number(e.target.value),
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-500">
+                    Gold %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={editingCarrier.goldUserDiscount}
+                    onChange={(e) =>
+                      setEditingCarrier({
+                        ...editingCarrier,
+                        goldUserDiscount: Number(e.target.value),
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-slate-500">
+                    Platinum %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={editingCarrier.platinumUserDiscount}
+                    onChange={(e) =>
+                      setEditingCarrier({
+                        ...editingCarrier,
+                        platinumUserDiscount: Number(e.target.value),
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-2.5 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingCarrier(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer"
+                >
+                  Save Carrier
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Flight Modal */}
+      {editingFlight && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-base font-bold text-slate-900">
+                Edit Flight
+              </h3>
+              <button
+                onClick={() => setEditingFlight(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateFlight} className="mt-4 space-y-3">
+              <input
+                type="text"
+                required
+                value={editingFlight.flightName}
+                onChange={(e) =>
+                  setEditingFlight({
+                    ...editingFlight,
+                    flightName: e.target.value,
+                  })
+                }
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  required
+                  value={editingFlight.origin}
+                  onChange={(e) =>
+                    setEditingFlight({
+                      ...editingFlight,
+                      origin: e.target.value.toUpperCase(),
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm uppercase"
+                />
+                <input
+                  type="text"
+                  required
+                  value={editingFlight.destination}
+                  onChange={(e) =>
+                    setEditingFlight({
+                      ...editingFlight,
+                      destination: e.target.value.toUpperCase(),
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm uppercase"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-500">
+                  Base Airfare (₹)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={editingFlight.airFare}
+                  onChange={(e) =>
+                    setEditingFlight({
+                      ...editingFlight,
+                      airFare: Number(e.target.value),
+                    })
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingFlight(null)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer"
+                >
+                  Save Flight
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Dialog */}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Delete ${deleteTarget?.type ?? "item"}?`}
+        description={
+          deleteTarget?.type === "schedule"
+            ? `Cancelling schedule "${deleteTarget.label}" will automatically cancel all active bookings and calculate total refund & compensation loss.`
+            : `Are you sure you want to delete "${deleteTarget?.label}"? This action cannot be undone.`
+        }
+        confirmLabel="Yes, Delete"
+        variant="danger"
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

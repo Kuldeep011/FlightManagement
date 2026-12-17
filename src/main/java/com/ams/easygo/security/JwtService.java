@@ -26,10 +26,10 @@ public class JwtService {
         this.expirationMs = expirationMs;
     }
 
-    public String generateToken(String username, String role) {
+    public String generateToken(String username, String role, int tokenVersion) {
         long now = System.currentTimeMillis();
         return Jwts.builder()
-                .claims(Map.of("role", role))
+                .claims(Map.of("role", role, "tv", tokenVersion))
                 .subject(username)
                 .issuedAt(new Date(now))
                 .expiration(new Date(now + expirationMs))
@@ -45,9 +45,20 @@ public class JwtService {
         return extractClaim(token, Claims::getSubject);
     }
 
+    public Integer extractTokenVersion(String token) {
+        return extractClaim(token, claims -> claims.get("tv", Integer.class));
+    }
+
     public boolean validateToken(String token, UserDetails userDetails) {
         final String username = extractUsername(token);
-        return username.equals(userDetails.getUsername()) && !isTokenExpired(token);
+        if (!username.equals(userDetails.getUsername()) || isTokenExpired(token)) {
+            return false;
+        }
+        if (userDetails instanceof UserPrincipal principal) {
+            Integer tv = extractTokenVersion(token);
+            return tv != null && tv == principal.getTokenVersion();
+        }
+        return true;
     }
 
     private boolean isTokenExpired(String token) {

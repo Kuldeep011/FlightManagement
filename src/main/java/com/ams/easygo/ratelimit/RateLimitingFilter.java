@@ -49,6 +49,9 @@ public class RateLimitingFilter extends OncePerRequestFilter {
             FilterChain filterChain) throws ServletException, IOException {
 
         String clientKey = resolveClientKey(request);
+        if (buckets.size() > 10_000) {
+            buckets.clear();
+        }
         TokenBucket bucket = buckets.computeIfAbsent(
                 clientKey, k -> new TokenBucket(capacity, refillTokens, refillDurationNanos));
 

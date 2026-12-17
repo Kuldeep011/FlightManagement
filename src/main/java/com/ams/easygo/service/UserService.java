@@ -80,7 +80,7 @@ public class UserService {
         user.setLogined(true);
         userRepository.save(user);
 
-        String token = jwtService.generateToken(user.getUserName(), user.getRole().name());
+        String token = jwtService.generateToken(user.getUserName(), user.getRole().name(), user.getTokenVersion());
         log.info("User logged in: username={}", user.getUserName());
 
         return new AuthResponse(
@@ -98,8 +98,16 @@ public class UserService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
         user.setLogined(false);
+        user.setTokenVersion(user.getTokenVersion() + 1);
         userRepository.save(user);
-        log.info("User logged out: userId={}", userId);
+        log.info("User logged out and token revoked: userId={}", userId);
+    }
+
+    @Transactional(readOnly = true)
+    public UserResponse getUserById(Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + userId));
+        return UserResponse.from(user);
     }
 
     @Transactional(readOnly = true)

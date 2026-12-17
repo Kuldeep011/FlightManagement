@@ -21,7 +21,8 @@ public record BookingResponse(
     LocalTime departureTime,
     BookingStatus bookingStatus,
     double bookingAmount,
-    Double refundAmount
+    Double refundAmount,
+    String passengerNames
 ) {
     public static BookingResponse from(Booking b) {
         return new BookingResponse(
@@ -39,7 +40,8 @@ public record BookingResponse(
             b.getDepartureTime(),
             b.getBookingStatus(),
             b.getBookingAmount(),
-            b.getRefundAmount()
+            b.getRefundAmount(),
+            b.getPassengerNames()
         );
     }
 }

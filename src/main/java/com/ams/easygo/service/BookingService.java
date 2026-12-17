@@ -16,14 +16,19 @@ import com.ams.easygo.exception.ResourceNotFoundException;
 import com.ams.easygo.repository.BookingRepository;
 import com.ams.easygo.repository.FlightScheduleRepository;
 import com.ams.easygo.repository.UserRepository;
+import com.ams.easygo.security.UserPrincipal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
 
 @Service
 public class BookingService {
@@ -33,14 +38,17 @@ public class BookingService {
     private final BookingRepository bookingRepository;
     private final FlightScheduleRepository scheduleRepository;
     private final UserRepository userRepository;
+    private final EmailNotificationService notificationService;
 
     public BookingService(
             BookingRepository bookingRepository,
             FlightScheduleRepository scheduleRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            EmailNotificationService notificationService) {
         this.bookingRepository = bookingRepository;
         this.scheduleRepository = scheduleRepository;
         this.userRepository = userRepository;
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -56,8 +64,44 @@ public class BookingService {
         );
     }
 
+    @Transactional(readOnly = true)
+    public FareQuoteResponse quoteFare(BookingRequest request, UserPrincipal principal) {
+        verifyUserAccess(request.userId(), principal);
+
+        FlightSchedule schedule = scheduleRepository
+                .findForUpdateByFlightIdAndDateOfTravel(request.flightId(), request.dateOfTravel())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "No flight schedule found for flight " + request.flightId()
+                                + " on " + request.dateOfTravel()));
+
+        User user = userRepository.findById(request.userId())
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + request.userId()));
+
+        return computeFareQuote(
+                schedule.getFlight().getAirFare(),
+                schedule.getFlight().getCarrier(),
+                user.getCustomerCategory(),
+                request.seatCategory(),
+                request.noOfSeats(),
+                request.dateOfTravel()
+        );
+    }
+
     @Transactional
-    public BookingResponse createBooking(BookingRequest request) {
+    public BookingResponse createBooking(
+            BookingRequest request, String idempotencyKey, UserPrincipal principal) {
+        verifyUserAccess(request.userId(), principal);
+
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            Optional<Booking> existing = bookingRepository
+                    .findWithDetailsByIdempotencyKey(idempotencyKey.trim());
+            if (existing.isPresent()) {
+                log.info("Returning idempotent booking id={} for key={}",
+                        existing.get().getBookingId(), idempotencyKey);
+                return BookingResponse.from(existing.get());
+            }
+        }
+
         FlightSchedule schedule = scheduleRepository
                 .findForUpdateByFlightIdAndDateOfTravel(request.flightId(), request.dateOfTravel())
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -70,7 +114,7 @@ public class BookingService {
         Flight flight = schedule.getFlight();
         validateAndReserveSeats(flight, schedule, request.seatCategory(), request.noOfSeats());
 
-        double totalAmount = calculateTotalFare(
+        FareQuoteResponse quote = computeFareQuote(
                 flight.getAirFare(),
                 flight.getCarrier(),
                 user.getCustomerCategory(),
@@ -88,22 +132,31 @@ public class BookingService {
         booking.setArrivalTime(schedule.getArrivalTime());
         booking.setDepartureTime(schedule.getDepartureTime());
         booking.setBookingStatus(BookingStatus.BOOKED);
-        booking.setBookingAmount(totalAmount);
+        booking.setBookingAmount(quote.finalTotalAmount());
+        booking.setPassengerNames(request.passengerNames());
+        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+            booking.setIdempotencyKey(idempotencyKey.trim());
+        }
 
         Booking saved = bookingRepository.save(booking);
         scheduleRepository.save(schedule);
 
         log.info("Created booking id={} userId={} flightId={} seats={} amount={}",
                 saved.getBookingId(), user.getUserId(), flight.getFlightId(),
-                request.noOfSeats(), totalAmount);
+                request.noOfSeats(), quote.finalTotalAmount());
+
+        notificationService.sendBookingConfirmation(
+                user.getEmailId(), saved.getBookingId(), flight.getFlightName(), quote.finalTotalAmount());
 
         return BookingResponse.from(saved);
     }
 
     @Transactional
-    public BookingCancellationResponse cancelBooking(Long bookingId) {
+    public BookingCancellationResponse cancelBooking(Long bookingId, UserPrincipal principal) {
         Booking booking = bookingRepository.findWithDetailsByBookingId(bookingId)
                 .orElseThrow(() -> new ResourceNotFoundException("Booking not found with id: " + bookingId));
+
+        verifyUserAccess(booking.getUser().getUserId(), principal);
 
         if (booking.getBookingStatus() != BookingStatus.BOOKED) {
             throw new BusinessRuleException(
@@ -125,6 +178,9 @@ public class BookingService {
         bookingRepository.save(booking);
 
         log.info("Cancelled booking id={} refund={}", bookingId, refundAmount);
+        notificationService.sendBookingCancellation(
+                booking.getUser().getEmailId(), bookingId, refundAmount);
+
         return new BookingCancellationResponse(
                 booking.getBookingId(),
                 booking.getBookingStatus(),
@@ -158,6 +214,15 @@ public class BookingService {
                 bookingRepository.findByUserUserIdAndBookingStatus(userId, BookingStatus.CANCELLED, pageable)
                         .map(BookingResponse::from)
         );
+    }
+
+    private void verifyUserAccess(Long targetUserId, UserPrincipal principal) {
+        if (principal == null) return;
+        boolean isAdmin = principal.getAuthorities().stream()
+                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
+        if (!isAdmin && !principal.getUserId().equals(targetUserId)) {
+            throw new AccessDeniedException("You do not have permission to act on behalf of another user");
+        }
     }
 
     private void ensureUserExists(Long userId) {
@@ -201,13 +266,22 @@ public class BookingService {
         }
     }
 
-    private double calculateTotalFare(
+    private FareQuoteResponse computeFareQuote(
             double baseAirFare,
             Carrier carrier,
             CustomerCategory customerCategory,
             SeatCategory seatCategory,
             int noOfSeats,
             LocalDate dateOfTravel) {
+
+        List<String> appliedDiscounts = new ArrayList<>();
+        double classMultiplier = switch (seatCategory) {
+            case ECONOMY -> 1.0;
+            case BUSINESS -> 2.0;
+            case EXECUTIVE -> 5.0;
+        };
+
+        double grossTotal = Math.round(noOfSeats * baseAirFare * classMultiplier * 100.0) / 100.0;
 
         double membershipDiscountPct = 0.0;
         if (customerCategory != null) {
@@ -216,6 +290,9 @@ public class BookingService {
                 case GOLD -> carrier.getGoldUserDiscount();
                 case PLATINUM -> carrier.getPlatinumUserDiscount();
             };
+            if (membershipDiscountPct > 0) {
+                appliedDiscounts.add(customerCategory.name() + " Tier (" + membershipDiscountPct + "%)");
+            }
         }
         double priceAfterMembership = baseAirFare * (1.0 - membershipDiscountPct / 100.0);
 
@@ -223,31 +300,42 @@ public class BookingService {
         double advanceDiscountPct = 0.0;
         if (daysInAdvance >= 90) {
             advanceDiscountPct = carrier.getDiscountPercentageNinetyDaysAdvanceBooking();
+            if (advanceDiscountPct > 0) appliedDiscounts.add("90+ Days Advance (" + advanceDiscountPct + "%)");
         } else if (daysInAdvance >= 60) {
             advanceDiscountPct = carrier.getDiscountPercentageSixtyDaysAdvanceBooking();
+            if (advanceDiscountPct > 0) appliedDiscounts.add("60+ Days Advance (" + advanceDiscountPct + "%)");
         } else if (daysInAdvance >= 30) {
             advanceDiscountPct = carrier.getDiscountPercentageThirtyDaysAdvanceBooking();
+            if (advanceDiscountPct > 0) appliedDiscounts.add("30+ Days Advance (" + advanceDiscountPct + "%)");
         }
         double priceAfterAdvance = priceAfterMembership * (1.0 - advanceDiscountPct / 100.0);
 
         if (noOfSeats >= 10) {
-            priceAfterAdvance *= (1.0 - carrier.getBulkBookingDiscount() / 100.0);
+            double bulkPct = carrier.getBulkBookingDiscount();
+            if (bulkPct > 0) {
+                appliedDiscounts.add("Bulk 10+ Seats (" + bulkPct + "%)");
+                priceAfterAdvance *= (1.0 - bulkPct / 100.0);
+            }
         }
 
-        double classMultiplier = switch (seatCategory) {
-            case ECONOMY -> 1.0;
-            case BUSINESS -> 2.0;
-            case EXECUTIVE -> 5.0;
-        };
+        double finalTotal = Math.round(noOfSeats * priceAfterAdvance * classMultiplier * 100.0) / 100.0;
+        double totalDiscount = Math.max(0.0, Math.round((grossTotal - finalTotal) * 100.0) / 100.0);
 
-        return Math.round(noOfSeats * priceAfterAdvance * classMultiplier * 100.0) / 100.0;
+        return new FareQuoteResponse(
+                baseAirFare,
+                classMultiplier,
+                grossTotal,
+                totalDiscount,
+                finalTotal,
+                appliedDiscounts
+        );
     }
 
     private double calculateRefundAmount(Booking booking) {
         Carrier carrier = booking.getFlight().getCarrier();
         long daysUntilTravel = ChronoUnit.DAYS.between(LocalDate.now(), booking.getDateOfTravel());
 
-        double deductionPct = 0.0;
+        double deductionPct;
         if (daysUntilTravel > 20) {
             deductionPct = carrier.getRefundPercentageForTicketCancellation20DaysOrMoreBeforeTravelDate();
         } else if (daysUntilTravel > 10) {

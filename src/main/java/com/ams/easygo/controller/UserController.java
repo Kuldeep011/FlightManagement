@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -29,7 +30,15 @@ public class UserController {
         return ResponseEntity.ok(ApiResponse.ok(userService.getUserIdByUsername(username)));
     }
 
+    @GetMapping("/profile/{userId}")
+    @PreAuthorize("#userId == authentication.principal.userId or hasRole('ADMIN')")
+    @Operation(summary = "Get user profile by ID")
+    public ResponseEntity<ApiResponse<UserResponse>> getProfile(@PathVariable Long userId) {
+        return ResponseEntity.ok(ApiResponse.ok(userService.getUserById(userId)));
+    }
+
     @PutMapping("/{userId}")
+    @PreAuthorize("#userId == authentication.principal.userId or hasRole('ADMIN')")
     @Operation(summary = "Update user profile")
     public ResponseEntity<ApiResponse<UserResponse>> updateProfile(
             @PathVariable Long userId,
@@ -39,6 +48,7 @@ public class UserController {
     }
 
     @DeleteMapping("/{userId}")
+    @PreAuthorize("#userId == authentication.principal.userId or hasRole('ADMIN')")
     @Operation(summary = "Delete user account")
     public ResponseEntity<ApiResponse<Void>> deleteUser(@PathVariable Long userId) {
         userService.deleteUser(userId);

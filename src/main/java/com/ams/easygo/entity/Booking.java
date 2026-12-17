@@ -56,6 +56,12 @@ public class Booking {
     @Column(name = "refund_amount")
     private Double refundAmount;
 
+    @Column(name = "passenger_names", length = 500)
+    private String passengerNames;
+
+    @Column(name = "idempotency_key", unique = true, length = 100)
+    private String idempotencyKey;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -108,6 +114,12 @@ public class Booking {
 
     public Double getRefundAmount() { return refundAmount; }
     public void setRefundAmount(Double refundAmount) { this.refundAmount = refundAmount; }
+
+    public String getPassengerNames() { return passengerNames; }
+    public void setPassengerNames(String passengerNames) { this.passengerNames = passengerNames; }
+
+    public String getIdempotencyKey() { return idempotencyKey; }
+    public void setIdempotencyKey(String idempotencyKey) { this.idempotencyKey = idempotencyKey; }
 
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

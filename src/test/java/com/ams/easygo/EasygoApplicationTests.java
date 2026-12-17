@@ -198,4 +198,34 @@ class EasygoApplicationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.bookingStatus").value("CANCELLED"));
     }
+
+    @Test
+    void idorPreventionAndTokenRevocationWork() throws Exception {
+        // Create second customer
+        RegisterRequest otherReg = new RegisterRequest(
+                "alice_user", "secret123", CustomerCategory.SILVER,
+                9123456780L, "alice@easygo.com",
+                null, null, null, null, null, null, null
+        );
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(otherReg)))
+                .andExpect(status().isCreated());
+
+        String aliceToken = loginAndGetToken("alice_user", "secret123");
+
+        // Alice cannot view john_doe's bookings (IDOR blocked -> 403)
+        mockMvc.perform(get("/api/v1/bookings/history/upcoming/" + customerId)
+                        .header("Authorization", "Bearer " + aliceToken))
+                .andExpect(status().isForbidden());
+
+        // Logout john_doe revokes his JWT -> subsequent call returns 401
+        mockMvc.perform(post("/api/v1/auth/logout/" + customerId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/v1/bookings/history/upcoming/" + customerId)
+                        .header("Authorization", "Bearer " + customerToken))
+                .andExpect(status().isUnauthorized());
+    }
 }

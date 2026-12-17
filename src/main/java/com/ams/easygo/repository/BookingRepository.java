@@ -6,6 +6,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -21,6 +22,15 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
 
     @EntityGraph(attributePaths = {"flight", "flight.carrier", "user"})
     Optional<Booking> findWithDetailsByBookingId(Long bookingId);
+
+    @EntityGraph(attributePaths = {"flight", "flight.carrier", "user"})
+    Optional<Booking> findWithDetailsByIdempotencyKey(String idempotencyKey);
+
+    @Modifying
+    @Query("UPDATE Booking b SET b.bookingStatus = com.ams.easygo.entity.enums.BookingStatus.TRAVEL_COMPLETED " +
+           "WHERE b.bookingStatus = com.ams.easygo.entity.enums.BookingStatus.BOOKED " +
+           "AND b.dateOfTravel < :currentDate")
+    int markPastBookingsCompleted(@Param("currentDate") LocalDate currentDate);
 
     @EntityGraph(attributePaths = {"flight", "flight.carrier"})
     @Query("SELECT b FROM Booking b WHERE b.user.userId = :userId " +

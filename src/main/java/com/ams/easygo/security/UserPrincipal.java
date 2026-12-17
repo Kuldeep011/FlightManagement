@@ -13,18 +13,24 @@ public class UserPrincipal implements UserDetails {
     private final Long userId;
     private final String username;
     private final String password;
+    private final int tokenVersion;
     private final Collection<? extends GrantedAuthority> authorities;
 
     public UserPrincipal(User user) {
         this.userId = user.getUserId();
         this.username = user.getUserName();
         this.password = user.getPassword();
+        this.tokenVersion = user.getTokenVersion();
         this.authorities = Collections.singletonList(
                 new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
     }
 
     public Long getUserId() {
         return userId;
+    }
+
+    public int getTokenVersion() {
+        return tokenVersion;
     }
 
     @Override

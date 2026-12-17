@@ -137,6 +137,16 @@ export interface BookingResponse {
   bookingStatus: BookingStatus;
   bookingAmount: number;
   refundAmount: number | null;
+  passengerNames: string | null;
+}
+
+export interface FareQuoteResponse {
+  baseFarePerSeat: number;
+  classMultiplier: number;
+  grossTotal: number;
+  totalDiscountAmount: number;
+  finalTotalAmount: number;
+  appliedDiscounts: string[];
 }
 
 export interface BookingCancellationResponse {

@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   PlaneTakeoff,
   PlaneLanding,
   Calendar,
   Search,
-  Clock,
   Users,
   CheckCircle2,
   AlertCircle,
@@ -16,12 +15,15 @@ import {
   ArrowRight,
   ChevronLeft,
   ChevronRight,
+  Tag,
 } from "lucide-react";
 import { apiRequest, ApiClientError } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   AvailableFlightResponse,
   BookingResponse,
+  FareQuoteResponse,
   PageResponse,
   SeatCategory,
 } from "@/types/api";
@@ -50,11 +52,16 @@ export default function HomePage() {
     useState<AvailableFlightResponse | null>(null);
   const [seatCategory, setSeatCategory] = useState<SeatCategory>("ECONOMY");
   const [noOfSeats, setNoOfSeats] = useState(1);
+  const [passengerNames, setPassengerNames] = useState("");
+  const [quote, setQuote] = useState<FareQuoteResponse | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
   const [bookingLoading, setBookingLoading] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingSuccess, setBookingSuccess] = useState<BookingResponse | null>(
     null
   );
+  const [confirmBookOpen, setConfirmBookOpen] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState("");
 
   const runSearch = async (
     page = 0,
@@ -62,6 +69,14 @@ export default function HomePage() {
     customDest = destination,
     customDate = dateOfTravel
   ) => {
+    if (!customOrigin.trim() || !customDest.trim() || !customDate) {
+      setSearchError("Origin, destination, and travel date are required.");
+      return;
+    }
+    if (customOrigin.trim().toUpperCase() === customDest.trim().toUpperCase()) {
+      setSearchError("Origin and destination must be different.");
+      return;
+    }
     setSearching(true);
     setSearchError(null);
     try {
@@ -97,6 +112,50 @@ export default function HomePage() {
     runSearch(0, orig, dest, dateOfTravel);
   };
 
+  const availableForCategory = (
+    flight: AvailableFlightResponse,
+    cat: SeatCategory
+  ) => {
+    if (cat === "ECONOMY") return flight.availableEconomySeats;
+    if (cat === "BUSINESS") return flight.availableBusinessSeats;
+    return flight.availableExecutiveSeats;
+  };
+
+  const fetchQuote = useCallback(
+    async (
+      flight: AvailableFlightResponse,
+      cat: SeatCategory,
+      seats: number
+    ) => {
+      if (!user) return;
+      setQuoteLoading(true);
+      try {
+        const q = await apiRequest<FareQuoteResponse>("/bookings/quote", {
+          method: "POST",
+          body: JSON.stringify({
+            flightId: flight.flightId,
+            userId: user.userId,
+            noOfSeats: seats,
+            seatCategory: cat,
+            dateOfTravel: flight.dateOfTravel,
+          }),
+        });
+        setQuote(q);
+      } catch {
+        setQuote(null);
+      } finally {
+        setQuoteLoading(false);
+      }
+    },
+    [user]
+  );
+
+  useEffect(() => {
+    if (selectedFlight && user && !bookingSuccess) {
+      fetchQuote(selectedFlight, seatCategory, noOfSeats);
+    }
+  }, [selectedFlight, seatCategory, noOfSeats, user, bookingSuccess, fetchQuote]);
+
   const openBookingModal = (flight: AvailableFlightResponse) => {
     if (!user) {
       router.push("/login");
@@ -105,29 +164,53 @@ export default function HomePage() {
     setSelectedFlight(flight);
     setSeatCategory("ECONOMY");
     setNoOfSeats(1);
+    setPassengerNames(user.userName);
     setBookingError(null);
     setBookingSuccess(null);
+    setQuote(null);
+    setIdempotencyKey(crypto.randomUUID());
   };
 
-  const handleConfirmBooking = async (e: React.FormEvent) => {
+  const handleRequestBookingConfirmation = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedFlight) return;
+    const avail = availableForCategory(selectedFlight, seatCategory);
+    if (noOfSeats < 1 || noOfSeats > 20) {
+      setBookingError("Number of seats must be between 1 and 20.");
+      return;
+    }
+    if (noOfSeats > avail) {
+      setBookingError(
+        `Only ${avail} ${seatCategory} seat(s) available on this flight.`
+      );
+      return;
+    }
+    setBookingError(null);
+    setConfirmBookOpen(true);
+  };
+
+  const handleConfirmBooking = async () => {
     if (!selectedFlight || !user) return;
     setBookingLoading(true);
     setBookingError(null);
+    setConfirmBookOpen(false);
 
     try {
       const created = await apiRequest<BookingResponse>("/bookings", {
         method: "POST",
+        headers: {
+          "Idempotency-Key": idempotencyKey,
+        },
         body: JSON.stringify({
           flightId: selectedFlight.flightId,
           userId: user.userId,
           noOfSeats,
           seatCategory,
           dateOfTravel: selectedFlight.dateOfTravel,
+          passengerNames: passengerNames.trim() || undefined,
         }),
       });
       setBookingSuccess(created);
-      // Refresh search results so available seat counts update immediately
       runSearch(results?.page ?? 0);
     } catch (err) {
       setBookingError(
@@ -140,12 +223,6 @@ export default function HomePage() {
     }
   };
 
-  const multiplier =
-    seatCategory === "EXECUTIVE" ? 5 : seatCategory === "BUSINESS" ? 2 : 1;
-  const estimatedBaseTotal = selectedFlight
-    ? selectedFlight.airFare * multiplier * noOfSeats
-    : 0;
-
   return (
     <div>
       {/* Hero Section */}
@@ -155,7 +232,7 @@ export default function HomePage() {
           <div className="max-w-3xl">
             <div className="inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-500/10 px-3.5 py-1 text-xs font-medium text-sky-300 mb-5">
               <Sparkles className="h-3.5 w-3.5" />
-              Real-time Seat Locking • Tier & Advance Booking Discounts
+              Real-time Seat Locking • Tier &amp; Advance Booking Discounts
             </div>
             <h1 className="text-4xl font-bold tracking-tight sm:text-5xl">
               Fly Smarter with{" "}
@@ -461,7 +538,10 @@ export default function HomePage() {
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleConfirmBooking} className="mt-5 space-y-4">
+              <form
+                onSubmit={handleRequestBookingConfirmation}
+                className="mt-5 space-y-4"
+              >
                 {bookingError && (
                   <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm text-rose-700">
                     <AlertCircle className="h-4 w-4 shrink-0" />
@@ -500,34 +580,83 @@ export default function HomePage() {
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    <Users className="h-3.5 w-3.5" />
-                    Number of Seats
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={20}
-                    required
-                    value={noOfSeats}
-                    onChange={(e) =>
-                      setNoOfSeats(Math.max(1, Number(e.target.value)))
-                    }
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-semibold focus:border-sky-500 focus:outline-none"
-                  />
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      <Users className="h-3.5 w-3.5" />
+                      Number of Seats
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      required
+                      value={noOfSeats}
+                      onChange={(e) =>
+                        setNoOfSeats(
+                          Math.min(20, Math.max(1, Number(e.target.value)))
+                        )
+                      }
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-semibold focus:border-sky-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      Passenger Name(s)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={500}
+                      value={passengerNames}
+                      onChange={(e) => setPassengerNames(e.target.value)}
+                      placeholder="e.g. Kuldeep V, Priya S"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-sky-500 focus:outline-none"
+                    />
+                  </div>
                 </div>
 
-                <div className="rounded-xl bg-slate-50 p-4 text-sm space-y-1">
-                  <div className="flex justify-between text-slate-600">
-                    <span>Estimated Base Fare</span>
-                    <span>₹{estimatedBaseTotal.toLocaleString("en-IN")}</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs text-emerald-700">
-                    <Clock className="h-3.5 w-3.5" />
-                    Loyalty, advance booking &amp; bulk (10+ seats) discounts
-                    are applied automatically on checkout.
-                  </div>
+                {/* Live Fare Quote Breakdown */}
+                <div className="rounded-xl bg-slate-50 p-4 text-sm space-y-1.5 border border-slate-100">
+                  {quoteLoading ? (
+                    <div className="text-xs text-slate-500">
+                      Calculating live fare quote...
+                    </div>
+                  ) : quote ? (
+                    <>
+                      <div className="flex justify-between text-slate-600">
+                        <span>Gross Fare ({noOfSeats} × ₹{quote.baseFarePerSeat.toLocaleString("en-IN")} × {quote.classMultiplier}x)</span>
+                        <span>₹{quote.grossTotal.toLocaleString("en-IN")}</span>
+                      </div>
+                      {quote.totalDiscountAmount > 0 && (
+                        <div className="flex justify-between text-emerald-700 font-medium">
+                          <span>Discounts Saved</span>
+                          <span>-₹{quote.totalDiscountAmount.toLocaleString("en-IN")}</span>
+                        </div>
+                      )}
+                      {quote.appliedDiscounts.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {quote.appliedDiscounts.map((d) => (
+                            <span
+                              key={d}
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800"
+                            >
+                              <Tag className="h-3 w-3" />
+                              {d}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-bold text-slate-900">
+                        <span>Final Payable</span>
+                        <span>₹{quote.finalTotalAmount.toLocaleString("en-IN")}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-xs text-slate-500">
+                      Final fare with loyalty &amp; early-bird discounts will be
+                      computed on checkout.
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex gap-3 pt-2">
@@ -543,7 +672,7 @@ export default function HomePage() {
                     disabled={bookingLoading}
                     className="flex-1 rounded-xl bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-60 cursor-pointer"
                   >
-                    {bookingLoading ? "Confirming..." : "Confirm Booking"}
+                    {bookingLoading ? "Confirming..." : "Review & Book"}
                   </button>
                 </div>
               </form>
@@ -551,6 +680,24 @@ export default function HomePage() {
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmBookOpen}
+        title="Confirm Flight Booking?"
+        description={
+          selectedFlight
+            ? `Reserve ${noOfSeats} ${seatCategory} seat(s) on ${selectedFlight.flightName} (${selectedFlight.origin} → ${selectedFlight.destination}) on ${selectedFlight.dateOfTravel}${
+                quote
+                  ? ` for ₹${quote.finalTotalAmount.toLocaleString("en-IN")}`
+                  : ""
+              }?`
+            : ""
+        }
+        confirmLabel="Confirm & Pay"
+        loading={bookingLoading}
+        onConfirm={handleConfirmBooking}
+        onCancel={() => setConfirmBookOpen(false)}
+      />
     </div>
   );
 }

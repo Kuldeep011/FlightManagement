@@ -9,9 +9,12 @@ import {
   ChevronLeft,
   ChevronRight,
   Plane,
+  Printer,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { apiRequest, ApiClientError } from "@/lib/api";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   BookingCancellationResponse,
   BookingResponse,
@@ -29,6 +32,14 @@ export default function BookingsPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cancelMessage, setCancelMessage] = useState<string | null>(null);
+
+  const [cancelTarget, setCancelTarget] = useState<BookingResponse | null>(
+    null
+  );
+  const [cancelLoading, setCancelLoading] = useState(false);
+  const [ticketBooking, setTicketBooking] = useState<BookingResponse | null>(
+    null
+  );
 
   const fetchHistory = useCallback(
     async (selectedTab: HistoryTab, page = 0) => {
@@ -63,17 +74,20 @@ export default function BookingsPage() {
     }
   }, [authLoading, user, tab, fetchHistory, router]);
 
-  const handleCancelBooking = async (bookingId: number) => {
+  const handleConfirmCancelBooking = async () => {
+    if (!cancelTarget) return;
+    setCancelLoading(true);
     setError(null);
     setCancelMessage(null);
     try {
       const res = await apiRequest<BookingCancellationResponse>(
-        `/bookings/${bookingId}/cancel`,
+        `/bookings/${cancelTarget.bookingId}/cancel`,
         { method: "POST" }
       );
       setCancelMessage(
         `Booking #${res.bookingId} cancelled. Refund amount: ₹${res.refundAmount.toLocaleString("en-IN")}`
       );
+      setCancelTarget(null);
       fetchHistory(tab, data?.page ?? 0);
     } catch (err) {
       setError(
@@ -81,6 +95,9 @@ export default function BookingsPage() {
           ? err.message
           : "Failed to cancel booking"
       );
+      setCancelTarget(null);
+    } finally {
+      setCancelLoading(false);
     }
   };
 
@@ -94,11 +111,11 @@ export default function BookingsPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6 lg:px-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between print:hidden">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">My Bookings</h1>
           <p className="text-sm text-slate-500">
-            Manage upcoming trips, review completed flights, or cancel tickets
+            Manage upcoming trips, download E-Tickets, or cancel reservations
           </p>
         </div>
 
@@ -123,19 +140,19 @@ export default function BookingsPage() {
       </div>
 
       {cancelMessage && (
-        <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+        <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 print:hidden">
           {cancelMessage}
         </div>
       )}
 
       {error && (
-        <div className="mt-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+        <div className="mt-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 print:hidden">
           <AlertCircle className="h-4 w-4 shrink-0" />
           {error}
         </div>
       )}
 
-      <div className="mt-6 space-y-4">
+      <div className="mt-6 space-y-4 print:hidden">
         {loading ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
             Loading {tab} bookings...
@@ -192,6 +209,11 @@ export default function BookingsPage() {
 
                 <div className="text-xs text-slate-500">
                   {b.noOfSeats} × {b.seatCategory} seat(s)
+                  {b.passengerNames && (
+                    <span className="ml-2 text-slate-600">
+                      • Passengers: {b.passengerNames}
+                    </span>
+                  )}
                   {b.refundAmount !== null && (
                     <span className="ml-3 font-semibold text-emerald-700">
                       • Refunded: ₹{b.refundAmount.toLocaleString("en-IN")}
@@ -200,17 +222,27 @@ export default function BookingsPage() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-4 border-t border-slate-100 pt-3 sm:border-t-0 sm:pt-0">
-                <div className="text-left sm:text-right">
+              <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-3 sm:border-t-0 sm:pt-0">
+                <div className="text-left sm:text-right mr-2">
                   <div className="text-xs text-slate-500">Total Fare</div>
                   <div className="text-lg font-bold tabular-nums text-slate-900">
                     ₹{b.bookingAmount.toLocaleString("en-IN")}
                   </div>
                 </div>
 
+                {b.bookingStatus === "BOOKED" && (
+                  <button
+                    onClick={() => setTicketBooking(b)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                  >
+                    <Printer className="h-4 w-4" />
+                    E-Ticket
+                  </button>
+                )}
+
                 {b.bookingStatus === "BOOKED" && tab === "upcoming" && (
                   <button
-                    onClick={() => handleCancelBooking(b.bookingId)}
+                    onClick={() => setCancelTarget(b)}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer"
                   >
                     <XCircle className="h-4 w-4" />
@@ -224,7 +256,7 @@ export default function BookingsPage() {
       </div>
 
       {data && data.totalPages > 1 && (
-        <div className="mt-6 flex items-center justify-center gap-3">
+        <div className="mt-6 flex items-center justify-center gap-3 print:hidden">
           <button
             disabled={data.first}
             onClick={() => fetchHistory(tab, data.page - 1)}
@@ -244,6 +276,125 @@ export default function BookingsPage() {
             Next
             <ChevronRight className="h-4 w-4" />
           </button>
+        </div>
+      )}
+
+      {/* Cancel Booking Confirmation Dialog */}
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title="Cancel this reservation?"
+        description={
+          cancelTarget
+            ? `Are you sure you want to cancel Booking #${cancelTarget.bookingId} (${cancelTarget.flightName}: ${cancelTarget.origin} → ${cancelTarget.destination} on ${cancelTarget.dateOfTravel})? Refund will be calculated based on the carrier's cancellation policy.`
+            : ""
+        }
+        confirmLabel="Yes, Cancel Booking"
+        variant="danger"
+        loading={cancelLoading}
+        onConfirm={handleConfirmCancelBooking}
+        onCancel={() => setCancelTarget(null)}
+      />
+
+      {/* Printable E-Ticket Modal */}
+      {ticketBooking && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm print:bg-white print:p-0">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl border border-slate-200 print:shadow-none print:border-0">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+              <div className="flex items-center gap-2">
+                <Plane className="h-5 w-5 text-sky-600" />
+                <span className="text-lg font-bold text-slate-900">
+                  EasyGo E-Ticket
+                </span>
+              </div>
+              <button
+                onClick={() => setTicketBooking(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 print:hidden cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="mt-5 space-y-4 text-sm">
+              <div className="flex justify-between">
+                <div>
+                  <div className="text-xs text-slate-500">Booking Ref</div>
+                  <div className="font-bold text-slate-900">
+                    #EG-{ticketBooking.bookingId}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs text-slate-500">Carrier / Flight</div>
+                  <div className="font-bold text-slate-900">
+                    {ticketBooking.carrierName} • {ticketBooking.flightName}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-50 p-4 flex items-center justify-between">
+                <div>
+                  <div className="text-2xl font-bold text-slate-900">
+                    {ticketBooking.origin}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    Departs {ticketBooking.departureTime.slice(0, 5)}
+                  </div>
+                </div>
+                <Plane className="h-5 w-5 text-sky-600" />
+                <div className="text-right">
+                  <div className="text-2xl font-bold text-slate-900">
+                    {ticketBooking.destination}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    Arrives {ticketBooking.arrivalTime.slice(0, 5)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-500 block">Travel Date</span>
+                  <span className="font-semibold text-slate-900">
+                    {ticketBooking.dateOfTravel}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Cabin &amp; Seats</span>
+                  <span className="font-semibold text-slate-900">
+                    {ticketBooking.noOfSeats} × {ticketBooking.seatCategory}
+                  </span>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-slate-500 block">Passenger(s)</span>
+                  <span className="font-semibold text-slate-900">
+                    {ticketBooking.passengerNames || user.userName}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex justify-between border-t border-slate-200 pt-3 font-bold text-slate-900">
+                <span>Total Paid</span>
+                <span>
+                  ₹{ticketBooking.bookingAmount.toLocaleString("en-IN")}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-6 flex justify-end gap-2 print:hidden">
+              <button
+                onClick={() => setTicketBooking(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 cursor-pointer"
+              >
+                <Printer className="h-4 w-4" />
+                Print E-Ticket
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
