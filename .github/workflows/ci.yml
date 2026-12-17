@@ -1,4 +1,4 @@
-name: EasyGo CI
+name: EasyGo Microservices CI
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
     branches: [ main ]
 
 jobs:
-  backend-test:
+  microservices-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,7 +17,7 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
           cache: maven
-      - name: Run Backend Tests
+      - name: Test All Microservices
         run: chmod +x mvnw && ./mvnw test
 
   frontend-build:
