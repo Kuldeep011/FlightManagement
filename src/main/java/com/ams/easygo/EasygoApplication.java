@@ -1,24 +1,29 @@
 package com.ams.easygo;
 
+import io.swagger.v3.oas.annotations.OpenAPIDefinition;
+import io.swagger.v3.oas.annotations.enums.SecuritySchemeType;
+import io.swagger.v3.oas.annotations.info.Info;
+import io.swagger.v3.oas.annotations.security.SecurityScheme;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
-
-import org.springframework.context.annotation.Configuration;
-import io.swagger.v3.oas.annotations.OpenAPIDefinition;
-import io.swagger.v3.oas.annotations.info.Info;
 
 @SpringBootApplication
-public class EasygoApplication implements WebMvcConfigurer {
+@OpenAPIDefinition(
+    info = @Info(
+        title = "EasyGo Airline Management System API",
+        version = "2.0",
+        description = "Modernized Spring Boot + JPA + PostgreSQL API for Authentication, Carrier, Flight, Schedule, and Booking Management"
+    )
+)
+@SecurityScheme(
+    name = "bearerAuth",
+    type = SecuritySchemeType.HTTP,
+    scheme = "bearer",
+    bearerFormat = "JWT"
+)
+public class EasygoApplication {
 
     public static void main(String[] args) {
         SpringApplication.run(EasygoApplication.class, args);
     }
-
-}
-
-@OpenAPIDefinition(info = @Info(title = "Easy.go Service API's", version = "2.0", description = "Documentation for Easy.go Services (Authentication, Admin, Booking)"))
-@Configuration
-class OpenAPIConfig {
-
 }
